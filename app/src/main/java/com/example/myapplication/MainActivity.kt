@@ -35,15 +35,95 @@ import kotlinx.coroutines.withContext
 import org.json.JSONArray
 import org.json.JSONObject
 
+import android.app.AlarmManager
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.app.PendingIntent
+import android.app.TimePickerDialog
+import android.content.BroadcastReceiver
+import android.content.Intent
+import android.media.RingtoneManager
+import android.os.Build
+import android.Manifest
+import android.content.pm.PackageManager
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.core.app.ActivityCompat
+import androidx.core.app.NotificationCompat
+import androidx.core.content.ContextCompat
+import java.util.Calendar
+import java.util.Locale
+
 data class Task(
     val id: Long,
     val title: String,
-    val isDone: Boolean = false
+    val isDone: Boolean = false,
+    val scheduledTime: Long? = null
 )
 
+class TaskAlarmReceiver : BroadcastReceiver() {
+    companion object {
+        private var ringtone: android.media.Ringtone? = null
+        fun stopSound() {
+            try {
+                ringtone?.stop()
+                ringtone = null
+            } catch (e: Exception) {
+                e.printStackTrace()
+            }
+        }
+    }
+
+    override fun onReceive(context: Context, intent: Intent) {
+        val title = intent.getStringExtra("TASK_TITLE") ?: "Todo Task"
+        val notificationManager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val channelId = "todo_channel"
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
+            val channel = NotificationChannel(channelId, "Todo Reminders", NotificationManager.IMPORTANCE_HIGH)
+            notificationManager.createNotificationChannel(channel)
+        }
+
+        val alarmSound = RingtoneManager.getDefaultUri(RingtoneManager.TYPE_ALARM)
+            ?: RingtoneManager.getDefaultUri(RingtoneManager.TYPE_NOTIFICATION)
+
+        val notification = NotificationCompat.Builder(context, channelId)
+            .setSmallIcon(android.R.drawable.ic_lock_idle_alarm)
+            .setContentTitle("Task Reminder")
+            .setContentText(title)
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setSound(alarmSound)
+            .setAutoCancel(true)
+            .build()
+
+        notificationManager.notify(System.currentTimeMillis().toInt(), notification)
+        
+        // Play sound manually if notification sound is not enough
+        try {
+            ringtone?.stop()
+            ringtone = RingtoneManager.getRingtone(context, alarmSound)
+            ringtone?.play()
+        } catch (e: Exception) {
+            e.printStackTrace()
+        }
+    }
+}
+
 class MainActivity : ComponentActivity() {
+    private val requestPermissionLauncher = registerForActivityResult(
+        ActivityResultContracts.RequestPermission()
+    ) { _ ->
+        // Permission result handled automatically by system; 
+        // app will show notifications if granted.
+    }
+
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            if (ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+                requestPermissionLauncher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
 
         setContent {
             val darkTheme = isSystemInDarkTheme()
@@ -99,6 +179,7 @@ fun TodoScreen() {
 
     var isAdding by remember { mutableStateOf(false) }
     var taskText by remember { mutableStateOf("") }
+    var scheduledTime by remember { mutableStateOf<Long?>(null) }
     val focusRequester = remember { FocusRequester() }
 
     if (isAdding) {
@@ -106,6 +187,7 @@ fun TodoScreen() {
             onDismissRequest = {
                 isAdding = false
                 taskText = ""
+                scheduledTime = null
             },
             title = {
                 Column(
@@ -130,66 +212,126 @@ fun TodoScreen() {
                 }
             },
             text = {
-                OutlinedTextField(
-                    value = taskText,
-                    onValueChange = { taskText = it },
-                    placeholder = { Text("Write your todo here...") },
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .focusRequester(focusRequester),
-                    singleLine = true,
-                    shape = CircleShape,
-                    colors = OutlinedTextFieldDefaults.colors(
-                        focusedBorderColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface,
-                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
-                        cursorColor = MaterialTheme.colorScheme.onSurface
+                Column(verticalArrangement = Arrangement.spacedBy(12.dp)) {
+                    OutlinedTextField(
+                        value = taskText,
+                        onValueChange = { taskText = it },
+                        placeholder = { 
+                            Text(
+                                "WRITE YOUR TODO HERE...", 
+                                style = MaterialTheme.typography.bodyMedium.copy(
+                                    fontWeight = FontWeight.Bold,
+                                    color = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.4f)
+                                )
+                            ) 
+                        },
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .focusRequester(focusRequester),
+                        singleLine = true,
+                        shape = CircleShape,
+                        colors = OutlinedTextFieldDefaults.colors(
+                            focusedBorderColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                            unfocusedBorderColor = Color.Transparent,
+                            focusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                            unfocusedContainerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                            focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                            cursorColor = MaterialTheme.colorScheme.onSurface
+                        )
                     )
-                )
+
+                    Button(
+                        onClick = {
+                            val calendar = Calendar.getInstance()
+                            TimePickerDialog(
+                                context,
+                                { _, hourOfDay, minute ->
+                                    val pickedTime = Calendar.getInstance().apply {
+                                        set(Calendar.HOUR_OF_DAY, hourOfDay)
+                                        set(Calendar.MINUTE, minute)
+                                        set(Calendar.SECOND, 0)
+                                    }
+                                    if (pickedTime.before(Calendar.getInstance())) {
+                                        pickedTime.add(Calendar.DATE, 1)
+                                    }
+                                    scheduledTime = pickedTime.timeInMillis
+                                },
+                                calendar.get(Calendar.HOUR_OF_DAY),
+                                calendar.get(Calendar.MINUTE),
+                                false
+                            ).show()
+                        },
+                        modifier = Modifier.fillMaxWidth(),
+                        shape = CircleShape,
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.1f),
+                            contentColor = MaterialTheme.colorScheme.onSurface
+                        )
+                    ) {
+                        val timeText = if (scheduledTime == null) "ADD TIME (OPTIONAL)" 
+                                      else java.text.SimpleDateFormat("hh:mm a", Locale.getDefault()).format(scheduledTime)
+                        Text(timeText, fontWeight = FontWeight.Bold)
+                    }
+                }
                 LaunchedEffect(Unit) {
                     focusRequester.requestFocus()
                 }
             },
             confirmButton = {
-                Button(
-                    onClick = {
-                        if (taskText.isNotBlank()) {
-                            val newTask = Task(
-                                id = System.currentTimeMillis(),
-                                title = taskText.trim()
-                            )
-                            tasks.add(newTask)
-                            scope.launch(Dispatchers.IO) {
-                                saveTasks(context, tasks.toList())
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Button(
+                        onClick = {
+                            if (taskText.isNotBlank()) {
+                                val newTask = Task(
+                                    id = System.currentTimeMillis(),
+                                    title = taskText.trim(),
+                                    scheduledTime = scheduledTime
+                                )
+                                tasks.add(newTask)
+                                
+                                scheduledTime?.let { time ->
+                                    scheduleNotification(context, newTask)
+                                }
+
+                                scope.launch(Dispatchers.IO) {
+                                    saveTasks(context, tasks.toList())
+                                }
+                                taskText = ""
+                                scheduledTime = null
+                                isAdding = false
                             }
-                            taskText = ""
+                        },
+                        colors = ButtonDefaults.buttonColors(
+                            containerColor = MaterialTheme.colorScheme.onSurface,
+                            contentColor = MaterialTheme.colorScheme.surface
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("ADD TASK", modifier = Modifier.padding(vertical = 12.dp), fontWeight = FontWeight.ExtraBold)
+                    }
+
+                    TextButton(
+                        onClick = {
                             isAdding = false
-                        }
-                    },
-                    colors = ButtonDefaults.buttonColors(
-                        containerColor = MaterialTheme.colorScheme.onSurface,
-                        contentColor = MaterialTheme.colorScheme.surface
-                    ),
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("ADD", modifier = Modifier.padding(vertical = 8.dp))
+                            taskText = ""
+                        },
+                        colors = ButtonDefaults.textButtonColors(
+                            containerColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.05f),
+                            contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)
+                        ),
+                        shape = CircleShape,
+                        modifier = Modifier.fillMaxWidth()
+                    ) {
+                        Text("CANCEL", modifier = Modifier.padding(vertical = 12.dp), fontWeight = FontWeight.ExtraBold, letterSpacing = 2.sp)
+                    }
                 }
             },
-            dismissButton = {
-                TextButton(
-                    onClick = {
-                        isAdding = false
-                        taskText = ""
-                    },
-                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)),
-                    shape = CircleShape,
-                    modifier = Modifier.fillMaxWidth()
-                ) {
-                    Text("CANCEL")
-                }
-            },
+            dismissButton = null,
             containerColor = MaterialTheme.colorScheme.surface,
             shape = RoundedCornerShape(32.dp)
         )
@@ -214,7 +356,7 @@ fun TodoScreen() {
             )
         },
         floatingActionButton = {
-            if (!isLoading) {
+            if (!isLoading && tasks.isNotEmpty()) {
                 FloatingActionButton(
                     onClick = { isAdding = true },
                     containerColor = MaterialTheme.colorScheme.onBackground,
@@ -250,20 +392,36 @@ fun TodoScreen() {
                     verticalArrangement = Arrangement.Center
                 ) {
                     Text(
-                        text = "no tasks yet",
+                        text = "NO TASKS YET",
                         style = MaterialTheme.typography.bodyLarge.copy(
-                            letterSpacing = 2.sp
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 8.sp
                         ),
-                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.2f)
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(32.dp))
+                    FloatingActionButton(
+                        onClick = { isAdding = true },
+                        modifier = Modifier.size(80.dp),
+                        containerColor = MaterialTheme.colorScheme.onBackground,
+                        contentColor = MaterialTheme.colorScheme.background,
+                        shape = CircleShape,
+                        elevation = FloatingActionButtonDefaults.elevation(12.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Default.Add,
+                            contentDescription = "Add Task",
+                            modifier = Modifier.size(40.dp)
+                        )
+                    }
+                    Spacer(modifier = Modifier.height(32.dp))
                     Text(
-                        text = "tap + to start",
+                        text = "TAP TO START",
                         style = MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 4.sp
                         ),
-                        color = MaterialTheme.colorScheme.onBackground
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.4f)
                     )
                 }
             } else {
@@ -280,11 +438,12 @@ fun TodoScreen() {
                                 .fillMaxWidth()
                                 .padding(vertical = 10.dp),
                             colors = CardDefaults.cardColors(
-                                containerColor = MaterialTheme.colorScheme.background,
+                                containerColor = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.05f),
                                 contentColor = MaterialTheme.colorScheme.onBackground
                             ),
                             border = BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)),
-                            shape = RoundedCornerShape(28.dp)
+                            shape = RoundedCornerShape(32.dp),
+                            elevation = CardDefaults.cardElevation(0.dp)
                         ) {
                             Row(
                                 modifier = Modifier
@@ -292,39 +451,69 @@ fun TodoScreen() {
                                     .clickable {
                                         val index = tasks.indexOfFirst { it.id == task.id }
                                         if (index != -1) {
-                                            tasks[index] = tasks[index].copy(isDone = !tasks[index].isDone)
+                                            val newIsDone = !tasks[index].isDone
+                                            tasks[index] = tasks[index].copy(isDone = newIsDone)
+                                            if (newIsDone) {
+                                                TaskAlarmReceiver.stopSound()
+                                                cancelNotification(context, task)
+                                            }
                                             val tasksSnapshot = tasks.toList()
                                             scope.launch(Dispatchers.IO) {
                                                 saveTasks(context, tasksSnapshot)
                                             }
                                         }
                                     }
-                                    .padding(16.dp),
+                                    .padding(horizontal = 24.dp, vertical = 20.dp),
                                 verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text(
                                     text = task.title,
                                     modifier = Modifier.weight(1f),
                                     style = if (task.isDone)
-                                        MaterialTheme.typography.bodyLarge.copy(textDecoration = TextDecoration.LineThrough)
+                                        MaterialTheme.typography.bodyLarge.copy(
+                                            textDecoration = TextDecoration.LineThrough,
+                                            fontWeight = FontWeight.Medium,
+                                            letterSpacing = 2.sp
+                                        )
                                     else
-                                        MaterialTheme.typography.bodyLarge,
-                                    color = MaterialTheme.colorScheme.onBackground
+                                        MaterialTheme.typography.bodyLarge.copy(
+                                            fontWeight = FontWeight.ExtraBold,
+                                            letterSpacing = 3.sp
+                                        ),
+                                    color = MaterialTheme.colorScheme.onBackground.copy(
+                                        alpha = if (task.isDone) 0.4f else 1f
+                                    )
                                 )
 
-                                IconButton(
+                                task.scheduledTime?.let { time ->
+                                    Text(
+                                        text = java.text.SimpleDateFormat("hh:mm a", Locale.getDefault()).format(time),
+                                        style = MaterialTheme.typography.labelSmall,
+                                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.5f),
+                                        modifier = Modifier.padding(end = 8.dp)
+                                    )
+                                }
+
+                                Surface(
                                     onClick = {
                                         tasks.remove(task)
+                                        TaskAlarmReceiver.stopSound()
+                                        cancelNotification(context, task)
                                         val tasksSnapshot = tasks.toList()
                                         scope.launch(Dispatchers.IO) {
                                             saveTasks(context, tasksSnapshot)
                                         }
-                                    }
+                                    },
+                                    color = Color.Transparent,
+                                    shape = CircleShape
                                 ) {
                                     Icon(
                                         imageVector = Icons.Default.Delete,
                                         contentDescription = "Delete Task",
-                                        tint = MaterialTheme.colorScheme.onBackground
+                                        tint = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.3f),
+                                        modifier = Modifier
+                                            .padding(8.dp)
+                                            .size(24.dp)
                                     )
                                 }
                             }
@@ -343,6 +532,7 @@ fun saveTasks(context: Context, tasks: List<Task>) {
         obj.put("id", task.id)
         obj.put("title", task.title)
         obj.put("isDone", task.isDone)
+        obj.put("scheduledTime", task.scheduledTime ?: -1L)
         jsonArray.put(obj)
     }
     context.getSharedPreferences("TodoData", Context.MODE_PRIVATE).edit {
@@ -358,11 +548,13 @@ fun loadTasks(context: Context): List<Task> {
     for (i in 0 until jsonArray.length()) {
         try {
             val obj = jsonArray.getJSONObject(i)
+            val time = obj.optLong("scheduledTime", -1L)
             taskList.add(
                 Task(
                     id = obj.getLong("id"),
                     title = obj.getString("title"),
-                    isDone = obj.getBoolean("isDone")
+                    isDone = obj.getBoolean("isDone"),
+                    scheduledTime = if (time == -1L) null else time
                 )
             )
         } catch (e: Exception) {
@@ -370,6 +562,43 @@ fun loadTasks(context: Context): List<Task> {
         }
     }
     return taskList
+}
+
+fun scheduleNotification(context: Context, task: Task) {
+    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val intent = Intent(context, TaskAlarmReceiver::class.java).apply {
+        putExtra("TASK_TITLE", task.title)
+    }
+    val pendingIntent = PendingIntent.getBroadcast(
+        context,
+        task.id.toInt(),
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+
+    task.scheduledTime?.let { time ->
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+            if (alarmManager.canScheduleExactAlarms()) {
+                alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pendingIntent)
+            } else {
+                alarmManager.set(AlarmManager.RTC_WAKEUP, time, pendingIntent)
+            }
+        } else {
+            alarmManager.setExactAndAllowWhileIdle(AlarmManager.RTC_WAKEUP, time, pendingIntent)
+        }
+    }
+}
+
+fun cancelNotification(context: Context, task: Task) {
+    val alarmManager = context.getSystemService(Context.ALARM_SERVICE) as AlarmManager
+    val intent = Intent(context, TaskAlarmReceiver::class.java)
+    val pendingIntent = PendingIntent.getBroadcast(
+        context,
+        task.id.toInt(),
+        intent,
+        PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
+    )
+    alarmManager.cancel(pendingIntent)
 }
 
 @Preview(showBackground = true, name = "Light Mode")
