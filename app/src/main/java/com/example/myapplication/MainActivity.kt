@@ -3,7 +3,6 @@ package com.example.myapplication
 import android.os.Bundle
 import android.content.Context
 import androidx.activity.ComponentActivity
-import androidx.activity.compose.BackHandler
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.clickable
@@ -11,6 +10,8 @@ import androidx.compose.foundation.isSystemInDarkTheme
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.filled.Add
 import androidx.compose.material.icons.filled.Delete
@@ -101,47 +102,132 @@ fun TodoScreen() {
     val focusRequester = remember { FocusRequester() }
 
     if (isAdding) {
-        BackHandler {
-            isAdding = false
-            taskText = ""
-        }
-    }
-
-    LaunchedEffect(isAdding) {
-        if (isAdding) {
-            focusRequester.requestFocus()
-        }
+        AlertDialog(
+            onDismissRequest = {
+                isAdding = false
+                taskText = ""
+            },
+            title = {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = null,
+                        modifier = Modifier.size(64.dp),
+                        tint = MaterialTheme.colorScheme.onSurface
+                    )
+                    Spacer(modifier = Modifier.height(8.dp))
+                    Text(
+                        text = "ADD YOUR TODO",
+                        style = MaterialTheme.typography.headlineSmall.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 2.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onSurface
+                    )
+                }
+            },
+            text = {
+                OutlinedTextField(
+                    value = taskText,
+                    onValueChange = { taskText = it },
+                    placeholder = { Text("Write your todo here...") },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .focusRequester(focusRequester),
+                    singleLine = true,
+                    shape = CircleShape,
+                    colors = OutlinedTextFieldDefaults.colors(
+                        focusedBorderColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedBorderColor = MaterialTheme.colorScheme.onSurface,
+                        focusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        unfocusedTextColor = MaterialTheme.colorScheme.onSurface,
+                        cursorColor = MaterialTheme.colorScheme.onSurface
+                    )
+                )
+                LaunchedEffect(Unit) {
+                    focusRequester.requestFocus()
+                }
+            },
+            confirmButton = {
+                Button(
+                    onClick = {
+                        if (taskText.isNotBlank()) {
+                            val newTask = Task(
+                                id = System.currentTimeMillis(),
+                                title = taskText.trim()
+                            )
+                            tasks.add(newTask)
+                            scope.launch(Dispatchers.IO) {
+                                saveTasks(context, tasks.toList())
+                            }
+                            taskText = ""
+                            isAdding = false
+                        }
+                    },
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = MaterialTheme.colorScheme.onSurface,
+                        contentColor = MaterialTheme.colorScheme.surface
+                    ),
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("ADD", modifier = Modifier.padding(vertical = 8.dp))
+                }
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        isAdding = false
+                        taskText = ""
+                    },
+                    colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.6f)),
+                    shape = CircleShape,
+                    modifier = Modifier.fillMaxWidth()
+                ) {
+                    Text("CANCEL")
+                }
+            },
+            containerColor = MaterialTheme.colorScheme.surface,
+            shape = RoundedCornerShape(32.dp)
+        )
     }
 
     Scaffold(
         topBar = {
-            // Show the top-right plus sign only when we have tasks and aren't currently adding one
-            if (!isLoading && tasks.isNotEmpty() && !isAdding) {
-                TopAppBar(
-                    title = { 
-                        Text(
-                            "TASKS", 
-                            style = MaterialTheme.typography.titleLarge.copy(
-                                fontWeight = FontWeight.Bold,
-                                letterSpacing = 2.sp
-                            )
-                        ) 
-                    },
-                    actions = {
-                        IconButton(onClick = { isAdding = true }) {
-                            Icon(
-                                imageVector = Icons.Default.Add,
-                                contentDescription = "Add Task",
-                                tint = MaterialTheme.colorScheme.onBackground,
-                                modifier = Modifier.size(32.dp)
-                            )
-                        }
-                    },
-                    colors = TopAppBarDefaults.topAppBarColors(
-                        containerColor = MaterialTheme.colorScheme.background,
-                        titleContentColor = MaterialTheme.colorScheme.onBackground
-                    )
+            TopAppBar(
+                title = { 
+                    Text(
+                        "TASKS", 
+                        style = MaterialTheme.typography.headlineMedium.copy(
+                            fontWeight = FontWeight.ExtraBold,
+                            letterSpacing = 4.sp
+                        )
+                    ) 
+                },
+                colors = TopAppBarDefaults.topAppBarColors(
+                    containerColor = MaterialTheme.colorScheme.background,
+                    titleContentColor = MaterialTheme.colorScheme.onBackground
                 )
+            )
+        },
+        floatingActionButton = {
+            if (!isLoading) {
+                FloatingActionButton(
+                    onClick = { isAdding = true },
+                    containerColor = MaterialTheme.colorScheme.onBackground,
+                    contentColor = MaterialTheme.colorScheme.background,
+                    shape = CircleShape,
+                    elevation = FloatingActionButtonDefaults.elevation(8.dp)
+                ) {
+                    Icon(
+                        imageVector = Icons.Default.Add,
+                        contentDescription = "Add Task",
+                        modifier = Modifier.size(32.dp)
+                    )
+                }
             }
         },
         containerColor = MaterialTheme.colorScheme.background
@@ -156,107 +242,23 @@ fun TodoScreen() {
                     modifier = Modifier.align(Alignment.Center),
                     color = MaterialTheme.colorScheme.onBackground
                 )
-            } else if (isAdding) {
-                // Input mode: View to write your task
-                Column(
-                    modifier = Modifier
-                        .fillMaxSize()
-                        .padding(24.dp),
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    verticalArrangement = Arrangement.Center
-                ) {
-                    Icon(
-                        imageVector = Icons.Default.Add,
-                        contentDescription = null,
-                        modifier = Modifier.size(100.dp),
-                        tint = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(16.dp))
-                    Text(
-                        text = "add your todo",
-                        style = MaterialTheme.typography.headlineSmall.copy(
-                            fontWeight = FontWeight.Bold,
-                            letterSpacing = 2.sp
-                        ),
-                        color = MaterialTheme.colorScheme.onBackground
-                    )
-                    Spacer(modifier = Modifier.height(32.dp))
-                    OutlinedTextField(
-                        value = taskText,
-                        onValueChange = { taskText = it },
-                        placeholder = { Text("Write your todo here...") },
-                        modifier = Modifier
-                            .fillMaxWidth()
-                            .focusRequester(focusRequester),
-                        singleLine = true,
-                        colors = OutlinedTextFieldDefaults.colors(
-                            focusedBorderColor = MaterialTheme.colorScheme.onBackground,
-                            unfocusedBorderColor = MaterialTheme.colorScheme.onBackground,
-                            focusedTextColor = MaterialTheme.colorScheme.onBackground,
-                            unfocusedTextColor = MaterialTheme.colorScheme.onBackground,
-                            cursorColor = MaterialTheme.colorScheme.onBackground
-                        )
-                    )
-                    Spacer(modifier = Modifier.height(32.dp))
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        horizontalArrangement = Arrangement.SpaceEvenly
-                    ) {
-                        TextButton(
-                            onClick = {
-                                isAdding = false
-                                taskText = ""
-                            },
-                            colors = ButtonDefaults.textButtonColors(contentColor = MaterialTheme.colorScheme.onBackground)
-                        ) {
-                            Text("CANCEL")
-                        }
-                        Button(
-                            onClick = {
-                                if (taskText.isNotBlank()) {
-                                    val newTask = Task(
-                                        id = System.currentTimeMillis(),
-                                        title = taskText.trim()
-                                    )
-                                    tasks.add(newTask)
-                                    scope.launch(Dispatchers.IO) {
-                                        saveTasks(context, tasks.toList())
-                                    }
-                                    taskText = ""
-                                    isAdding = false
-                                }
-                            },
-                            colors = ButtonDefaults.buttonColors(
-                                containerColor = MaterialTheme.colorScheme.onBackground,
-                                contentColor = MaterialTheme.colorScheme.background
-                            ),
-                            shape = MaterialTheme.shapes.extraSmall
-                        ) {
-                            Text("ADD")
-                        }
-                    }
-                }
             } else if (tasks.isEmpty()) {
-                // Initial State: Big plus sign in the middle
+                // Initial State: Visual cue for adding tasks
                 Column(
                     modifier = Modifier.fillMaxSize(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
-                    IconButton(
-                        onClick = { isAdding = true },
-                        modifier = Modifier.size(120.dp)
-                    ) {
-                        Icon(
-                            imageVector = Icons.Default.Add,
-                            contentDescription = "Add first task",
-                            modifier = Modifier.size(100.dp),
-                            tint = MaterialTheme.colorScheme.onBackground
-                        )
-                    }
+                    Text(
+                        text = "no tasks yet",
+                        style = MaterialTheme.typography.bodyLarge.copy(
+                            letterSpacing = 2.sp
+                        ),
+                        color = MaterialTheme.colorScheme.onBackground.copy(alpha = 0.6f)
+                    )
                     Spacer(modifier = Modifier.height(16.dp))
                     Text(
-                        text = "add your todo",
+                        text = "tap + to start",
                         style = MaterialTheme.typography.headlineSmall.copy(
                             fontWeight = FontWeight.Bold,
                             letterSpacing = 2.sp
@@ -269,19 +271,20 @@ fun TodoScreen() {
                 LazyColumn(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 20.dp)
+                        .padding(horizontal = 24.dp),
+                    contentPadding = PaddingValues(bottom = 80.dp)
                 ) {
                     items(tasks, key = { it.id }) { task ->
                         Card(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .padding(vertical = 4.dp),
+                                .padding(vertical = 10.dp),
                             colors = CardDefaults.cardColors(
                                 containerColor = MaterialTheme.colorScheme.background,
                                 contentColor = MaterialTheme.colorScheme.onBackground
                             ),
-                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground),
-                            shape = MaterialTheme.shapes.extraSmall
+                            border = BorderStroke(1.dp, MaterialTheme.colorScheme.onBackground.copy(alpha = 0.1f)),
+                            shape = RoundedCornerShape(28.dp)
                         ) {
                             Row(
                                 modifier = Modifier
